@@ -1,7 +1,7 @@
 //! Tasks page: a quick to-do list.
 //!
-//! The input is the list's first row (a plus in the checkbox column; Enter
-//! adds and keeps focus for rapid entry, Esc leaves the field), the tasks
+//! A text field and Add button capture free-text tasks (Enter adds and keeps
+//! focus for rapid entry, Esc leaves the field), followed by the tasks
 //! below with circle checkboxes, hover-only delete and smooth wheel scrolling
 //! with fading edges, and a footer with today's progress and "Clear done".
 //! Delete and "Clear done" can be undone for a few seconds.
@@ -130,13 +130,40 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     let full = st.store.tasks.tasks.len() >= MAX_TASKS;
 
-    // ---- Input: the list's first row, sharing its checkbox and text columns.
-    let input_r = Rect::new(area.x, area.y, area.w, INPUT_H);
-    let placeholder = if full { "Task list is full" } else { "Add a task, Enter to save" };
-    let accent = st.accent;
-    let resp = ui.text_input_row(wid("tasks.input"), input_r, &mut st.ui.task_input, placeholder, MAX_TASK_LEN, accent, Some(Icon::Plus));
-    if resp.submitted {
-        submit(ui, st, &mut anim, day_start);
+    // ---- Free-text entry, reused for editing without losing a new-task draft.
+    if st.ui.task_edit.as_ref().is_some_and(|(id, _)| !st.store.tasks.tasks.iter().any(|t| t.id == *id)) {
+        cancel_edit(st);
+    }
+    let editing = st.ui.task_edit.is_some();
+    let label = if editing { "Save" } else { "Add" };
+    let action_w = ui.pill_width(label, false, false);
+    let cancel_w = if editing { ui.pill_width("Cancel", false, false) + 8.0 } else { 0.0 };
+    let action_r = Rect::new(area.right() - action_w - cancel_w, area.y, action_w, INPUT_H);
+    let input_r = Rect::new(area.x, area.y, action_r.x - area.x - 8.0, INPUT_H);
+    let placeholder = if full && !editing { "Task list is full" } else { "Type a task, Enter to save" };
+    let resp = ui.text_input(wid("tasks.input"), input_r, &mut st.ui.task_input, placeholder, MAX_TASK_LEN);
+    let can_save = (editing || !full) && !st.ui.task_input.trim().is_empty();
+    let save = if can_save {
+        ui.pill(wid("tasks.add"), action_r, label, None, PillStyle::Primary(st.accent)).clicked
+    } else {
+        ui.c.fill_rrect(action_r, INPUT_H / 2.0, palette::SURFACE);
+        ui.c.text(label, action_r, &TextStyle::body().color(palette::TEXT_DIM).center());
+        false
+    };
+    let cancel = editing && ui.pill(wid("tasks.cancel"), Rect::new(action_r.right() + 8.0, area.y, cancel_w - 8.0, INPUT_H), "Cancel", None, PillStyle::Utility).clicked;
+    if cancel || (editing && resp.cancelled) {
+        cancel_edit(st);
+        ui.input.caret = st.ui.task_input.chars().count();
+    } else if can_save && (resp.submitted || save) {
+        if editing {
+            save_edit(st);
+        } else {
+            submit(ui, st, &mut anim, day_start);
+        }
+        let len = st.ui.task_input.chars().count();
+        ui.input.caret = len;
+        ui.input.text_selected = false;
+        ui.focus_text(wid("tasks.input"), len);
     }
 
     // ---- List.
@@ -175,6 +202,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
 
         let mut toggle = None;
         let mut delete = None;
+        let mut edit = None;
         let mut rows = HashMap::with_capacity(items.len());
         ui.c.clip(view);
         for (i, (id, (done, text))) in items.iter().enumerate() {
@@ -211,6 +239,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
             match action {
                 RowAction::Toggle => toggle = Some(*id),
                 RowAction::Delete => delete = Some(*id),
+                RowAction::Edit => edit = Some(*id),
                 RowAction::None => {}
             }
         }
@@ -224,6 +253,14 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         ui.c.unclip();
         anim.rows = rows;
 
+        if let Some(id) = edit {
+            start_edit(st, id);
+            let len = st.ui.task_input.chars().count();
+            ui.input.caret = len;
+            ui.input.text_selected = false;
+            ui.focus_text(wid("tasks.input"), len);
+            ui.request_repaint();
+        }
         if let Some(id) = toggle {
             if st.store.tasks.toggle(id, st.unix) {
                 st.save();
@@ -234,6 +271,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         }
         if let Some(id) = delete {
             if let Some(task) = st.store.tasks.tasks.iter().find(|t| t.id == id).cloned() {
+                if st.ui.task_edit.as_ref().is_some_and(|(editing, _)| *editing == id) {
+                    cancel_edit(st);
+                }
                 st.store.tasks.remove(id);
                 st.save();
                 offer_undo(&mut anim, vec![task], now);
@@ -254,6 +294,29 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     anim.last_draw = now;
     ANIM.with(|c| c.set(anim));
+}
+
+/// Edit in the entry field while keeping an unfinished new task intact.
+fn start_edit(st: &mut AppState, id: u64) {
+    let Some(text) = st.store.tasks.tasks.iter().find(|t| t.id == id).map(|t| t.text.clone()) else { return };
+    let draft = st.ui.task_edit.take().map(|(_, draft)| draft).unwrap_or_else(|| std::mem::take(&mut st.ui.task_input));
+    st.ui.task_edit = Some((id, draft));
+    st.ui.task_input = text;
+}
+
+fn cancel_edit(st: &mut AppState) {
+    if let Some((_, draft)) = st.ui.task_edit.take() {
+        st.ui.task_input = draft;
+    }
+}
+
+fn save_edit(st: &mut AppState) {
+    if let Some((id, _)) = st.ui.task_edit.as_ref() {
+        if st.store.tasks.edit(*id, &st.ui.task_input) {
+            st.save();
+            cancel_edit(st);
+        }
+    }
 }
 
 /// Add the typed task. Keeps keyboard focus (rapid entry) and scrolls the new
@@ -334,6 +397,7 @@ fn make_room(st: &mut AppState, day_start: i64) {
 enum RowAction {
     None,
     Toggle,
+    Edit,
     Delete,
 }
 
@@ -348,10 +412,17 @@ fn draw_row(ui: &mut Ui, row: Rect, hit: Rect, view: Rect, id: u64, done: bool, 
         ui.c.fill_rrect(row, 9.0, palette::SURFACE);
     }
     if resp.clicked {
-        action = RowAction::Toggle;
+        action = RowAction::Edit;
     }
     let cy = row.center().y;
 
+    // Only the checkbox completes a task; clicking its wording edits it.
+    let check = Rect::new(row.x + 5.0, row.y, 26.0, row.h);
+    if let Some(check_hit) = intersect(check, hit) {
+        if ui.button(wid_n("tasks.check", id), check_hit).clicked {
+            action = RowAction::Toggle;
+        }
+    }
     // Checkbox (pops when toggled).
     let scale = pop.map(|t| 1.0 + 0.22 * (t * std::f32::consts::PI).sin()).unwrap_or(1.0);
     let c = Point::new(row.x + MARK_X, cy);
@@ -366,7 +437,7 @@ fn draw_row(ui: &mut Ui, row: Rect, hit: Rect, view: Rect, id: u64, done: bool, 
 
     // Text, struck through when done (the line sweeps in right after checking).
     let tx = row.x + TEXT_X;
-    let tw = (row.w - TEXT_X - 40.0).max(0.0);
+    let tw = (row.w - TEXT_X - 88.0).max(0.0);
     let style = TextStyle::body().color(if done { palette::TEXT_FAINT } else { palette::TEXT });
     ui.c.text(text, Rect::new(tx, row.y, tw, row.h), &style);
     if done && tw > 0.0 {
@@ -381,6 +452,11 @@ fn draw_row(ui: &mut Ui, row: Rect, hit: Rect, view: Rect, id: u64, done: bool, 
     // Delete, only while hovering a fully visible row.
     let del = Rect::new(row.right() - 32.0, cy - 13.0, 26.0, 26.0);
     if resp.hovered && del.y >= view.y && del.bottom() <= view.bottom() {
+        let edit_w = ui.pill_width("Edit", false, true);
+        let edit = Rect::new(del.x - edit_w - 4.0, cy - PILL_SMALL / 2.0, edit_w, PILL_SMALL);
+        if ui.pill(wid_n("tasks.edit", id), edit, "Edit", None, PillStyle::Utility).clicked {
+            action = RowAction::Edit;
+        }
         let color = if ui.hovered(del) { palette::RED } else { palette::TEXT_DIM };
         if ui.icon_button(wid_n("tasks.del", id), del, Icon::Trash, color, 14.0).clicked {
             action = RowAction::Delete;
@@ -463,6 +539,79 @@ fn draw_footer(ui: &mut Ui, st: &mut AppState, r: Rect, day_start: i64, full: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_can_save_cancel_and_preserve_a_new_task_draft() {
+        let mut st = AppState::new(Default::default(), Default::default());
+        let id = st.store.tasks.add("Before", 0).unwrap();
+        st.ui.task_input = "Unfinished new task".into();
+        start_edit(&mut st, id);
+        assert_eq!(st.ui.task_input, "Before");
+        st.ui.task_input = "Changed".into();
+        cancel_edit(&mut st);
+        assert_eq!(st.ui.task_input, "Unfinished new task");
+        assert_eq!(st.store.tasks.tasks[0].text, "Before");
+        start_edit(&mut st, id);
+        st.ui.task_input = "  ".into();
+        save_edit(&mut st);
+        assert!(st.ui.task_edit.is_some());
+        assert_eq!(st.store.tasks.tasks[0].text, "Before");
+        st.ui.task_input = "After".into();
+        save_edit(&mut st);
+        assert_eq!(st.store.tasks.tasks[0].text, "After");
+        assert!(st.ui.task_edit.is_none());
+        assert_eq!(st.ui.task_input, "Unfinished new task");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn free_text_add_edit_and_cancel_through_the_page() {
+        use crate::gfx::{Bitmap, Gfx};
+        use crate::ui::{Input, KeyInput, MouseButton};
+        fn frame(st: &mut AppState, input: &mut Input) -> Option<bool> {
+            let mut gfx = Gfx::new(1.0);
+            let bitmap = Bitmap::new(600, 240, 1.0).unwrap();
+            let mut canvas = gfx.canvas(bitmap.ctx());
+            let mut hits = Vec::new();
+            let mut ui = Ui::new(&mut canvas, input, &mut hits, st.now);
+            draw(&mut ui, st, Rect::new(0.0, 0.0, 600.0, HEIGHT));
+            let focus = ui.focus_request();
+            input.end_frame();
+            focus
+        }
+        ANIM.with(|a| a.set(ListAnim::default()));
+        let mut st = AppState::new(Default::default(), Default::default());
+        st.now = 10.0;
+        let mut input = Input { clicked: Some((wid("tasks.input"), MouseButton::Left)), ..Default::default() };
+        assert_eq!(frame(&mut st, &mut input), Some(true));
+        input.keys = "Kirim laporan 日本語".chars().map(KeyInput::Char).collect();
+        frame(&mut st, &mut input);
+        assert_eq!(st.ui.task_input, "Kirim laporan 日本語");
+        input.keys = vec![KeyInput::Enter];
+        frame(&mut st, &mut input);
+        assert_eq!(st.store.tasks.tasks[0].text, "Kirim laporan 日本語");
+        let id = st.store.tasks.tasks[0].id;
+        input.focused = None;
+        input.clicked = Some((wid_n("tasks.row", id), MouseButton::Left));
+        assert_eq!(frame(&mut st, &mut input), Some(true));
+        assert_eq!(st.ui.task_input, "Kirim laporan 日本語");
+        input.keys = vec![KeyInput::SelectAll];
+        input.keys.extend("Updated task".chars().map(KeyInput::Char));
+        frame(&mut st, &mut input);
+        input.clicked = Some((wid("tasks.add"), MouseButton::Left));
+        frame(&mut st, &mut input);
+        assert_eq!(st.store.tasks.tasks[0].text, "Updated task");
+        assert!(!st.store.tasks.tasks[0].done);
+        input.clicked = Some((wid_n("tasks.row", id), MouseButton::Left));
+        frame(&mut st, &mut input);
+        input.keys = vec![KeyInput::Char('!'), KeyInput::Escape];
+        frame(&mut st, &mut input);
+        assert!(st.ui.task_edit.is_none());
+        assert_eq!(st.store.tasks.tasks[0].text, "Updated task");
+        input.clicked = Some((wid_n("tasks.check", id), MouseButton::Left));
+        frame(&mut st, &mut input);
+        assert!(st.store.tasks.tasks[0].done);
+    }
 
     #[test]
     fn rect_intersection() {

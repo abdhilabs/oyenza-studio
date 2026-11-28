@@ -42,6 +42,17 @@ impl TaskList {
         Some(id)
     }
 
+    /// Change only the wording; blank text and missing tasks leave the list intact.
+    pub fn edit(&mut self, id: u64, text: &str) -> bool {
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return false;
+        }
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else { return false };
+        task.text = text.chars().take(MAX_TASK_LEN).collect();
+        true
+    }
+
     pub fn toggle(&mut self, id: u64, now_unix: i64) -> bool {
         if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
             t.done = !t.done;
@@ -113,6 +124,25 @@ mod tests {
         assert_eq!(l.clear_done(), 1);
         assert!(l.remove(b));
         assert!(!l.remove(b));
+    }
+
+    #[test]
+    fn edit_preserves_identity_completion_and_validates_text() {
+        let mut list = TaskList::default();
+        let id = list.add("old wording", 12).unwrap();
+        list.toggle(id, 34);
+        assert!(list.edit(id, "  Kirim  laporan 日本語 🐈  "));
+        let mut expected = list.tasks[0].clone();
+        assert_eq!(expected.text, "Kirim laporan 日本語 🐈");
+        assert_eq!((expected.id, expected.created_unix, expected.done, expected.done_unix), (id, 12, true, Some(34)));
+        assert!(!list.edit(id, "  "));
+        assert!(!list.edit(id + 1, "missing"));
+        assert_eq!(list.tasks[0], expected);
+        assert!(list.edit(id, &"猫".repeat(MAX_TASK_LEN + 10)));
+        expected.text = "猫".repeat(MAX_TASK_LEN);
+        assert_eq!(list.tasks[0], expected);
+        let restored: TaskList = serde_json::from_str(&serde_json::to_string(&list).unwrap()).unwrap();
+        assert_eq!(restored, list);
     }
 
     #[test]

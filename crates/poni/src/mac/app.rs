@@ -2478,7 +2478,11 @@ impl App {
                     } else {
                         self.open_from_press();
                     }
-                } else if self.text_focus && self.input.pressed_id != self.input.focused {
+                } else if self.text_focus
+                    && self.input.pressed_id != self.input.focused
+                    && (self.st.page != PageKind::Tasks || self.input.pressed_id.is_none())
+                {
+                    // Blank space releases the keyboard; Tasks' controls keep it until their action completes.
                     self.blur_text();
                 }
                 self.request_frame();
@@ -2767,8 +2771,6 @@ impl App {
             }
             self.set_stats(false);
             self.set_sysmon(false);
-            // Oyen arrives in his tab again at the next opening.
-            self.st.ui.oyen_tab = None;
             // Settings closes with the island: it opens again on the page it was opened from.
             if self.st.page == PageKind::Settings {
                 self.st.page = self.st.ui.before_settings.take().filter(|p| pages::tabs(&self.st).contains(p)).unwrap_or_else(|| pages::first_tab(&self.st));
@@ -2822,6 +2824,7 @@ impl App {
             return;
         }
         self.text_focus = true;
+        self.kill_timer(Timer::Collapse);
         self.pending.push(Deferred::TakeKeyboard);
     }
 
@@ -3312,8 +3315,7 @@ impl App {
                 self.st.notify(Icon::Unlink, palette::TEXT_DIM, title, subtitle, 6.0, None);
             }
         }
-        // The Oyenza tab came or went: the menu changes with it, and the
-        // window makes room for its page (or no longer has to).
+        // Account state changes the menu and the space needed by sign-in.
         if self.st.oyenza.link != link_before {
             self.refresh_menu();
             self.layout_surface();
@@ -5043,7 +5045,7 @@ impl App {
             }
             "oyenza-code" => {
                 let code = matches!(&self.st.oyenza.link, OyenzaLink::Connecting { code, .. } if code == "KPJX-TMNQ");
-                let ok = code && self.st.pinned && self.st.page == PageKind::Oyenza && pages::tabs(&self.st).contains(&PageKind::Oyenza);
+                let ok = code && self.st.pinned && self.st.page == PageKind::Oyenza && !pages::tabs(&self.st).contains(&PageKind::Oyenza);
                 Some(("oyenza-code", ok, format!("code shown: {code}; island kept open: {}; page {:?}", self.st.pinned, self.st.page)))
             }
             "oyenza-page" => {
@@ -5092,9 +5094,9 @@ impl App {
                 Some(("secret-backups", ok, d))
             }
             "oyenza-off" => {
-                // Signed out, the tab stays: it is where to sign in again.
+                // Account access stays in Settings, signed in or out.
                 let tab = pages::tabs(&self.st).contains(&PageKind::Oyenza);
-                let ok = self.st.oyenza.link == OyenzaLink::Off && tab;
+                let ok = self.st.oyenza.link == OyenzaLink::Off && !tab;
                 Some(("oyenza-off", ok, format!("{:?}; Oyenza tab: {tab}", self.st.oyenza.link)))
             }
             "ja-off" => {

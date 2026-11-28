@@ -15,7 +15,7 @@ use objc2::{define_class, msg_send, sel, AllocAnyThread, ClassType, MainThreadMa
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSDragOperation, NSDraggingContext, NSDraggingInfo, NSDraggingItem, NSDraggingSession,
     NSDraggingSource, NSEvent, NSGraphicsContext, NSPanel, NSPasteboardTypeFileURL, NSPasteboardURLReadingFileURLsOnlyKey, NSResponder, NSScreen, NSView,
-    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
@@ -173,6 +173,12 @@ define_class!(
 
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        // AppKit needs this opt-in to route typing to a non-activating panel.
+        #[unsafe(method(needsPanelToBecomeKey))]
+        fn needs_panel_to_become_key(&self) -> bool {
             true
         }
 
@@ -343,6 +349,8 @@ pub fn create(mtm: MainThreadMarker) {
     panel.setOpaque(false);
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
     panel.setHasShadow(false);
+    // The island animates itself; AppKit's hide/show fade flickers when keyboard focus is returned.
+    panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
     panel.setHidesOnDeactivate(false);
     panel.setMovable(false);
     panel.setAcceptsMouseMovedEvents(true);

@@ -322,6 +322,8 @@ impl PhoneDrop {
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
     pub task_input: String,
+    /// Task being edited and the unfinished new-task draft to restore afterward.
+    pub task_edit: Option<(u64, String)>,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
     /// The Today page's list: how far it's scrolled (DIPs), the date clicked
@@ -341,10 +343,6 @@ pub struct PageUiState {
     pub peek_until: f64,
     /// Header tab under the pointer and since when (for hover labels).
     pub tab_hover: Option<(usize, f64)>,
-    /// Oyen in the Oyenza tab: his last move of his own and when it started
-    /// (`oyen::tab`). None while the island is closed: the next opening is
-    /// his arrival.
-    pub oyen_tab: Option<(crate::oyen::TabMove, f64)>,
     /// The module the System page shows under its strip.
     pub system_module: poni_core::sysmon::Module,
     /// The last System reading had a GPU (keeps its chip while the next one is on its way).
@@ -947,6 +945,7 @@ impl AppState {
             PageKind::Ielts => !st.ielts_on(),
             PageKind::Notes => !st.notes_on(),
             PageKind::Ai => !st.ai_usage_on(),
+            PageKind::Oyenza => true,
             p => st.tab_hidden(p),
         };
         if off {

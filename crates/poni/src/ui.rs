@@ -45,7 +45,7 @@ pub enum KeyInput {
     Down,
     Home,
     End,
-    /// Ctrl+V (paste from clipboard; the app supplies the text as chars).
+    /// Select the whole text field (Cmd+A / Ctrl+A).
     SelectAll,
 }
 
@@ -88,6 +88,8 @@ pub struct Input {
     pub focused: Option<WidgetId>,
     /// Caret position (chars) inside the focused field.
     pub caret: usize,
+    /// Whole-field selection from Cmd+A / Ctrl+A.
+    pub text_selected: bool,
 }
 
 impl Input {
@@ -378,6 +380,7 @@ impl<'a, 'g> Ui<'a, 'g> {
         if resp.clicked && self.input.focused != Some(id) {
             self.input.focused = Some(id);
             self.input.caret = buf.chars().count();
+            self.input.text_selected = false;
             self.wants_focus = Some(true);
         }
         let focused = self.input.focused == Some(id);
@@ -389,11 +392,22 @@ impl<'a, 'g> Ui<'a, 'g> {
             for k in keys {
                 match k {
                     KeyInput::Char(c) if !c.is_control() => {
+                        if self.input.text_selected {
+                            chars.clear();
+                            caret = 0;
+                            self.input.text_selected = false;
+                        }
                         if chars.len() < max_chars {
                             chars.insert(caret, c);
                             caret += 1;
                             out.changed = true;
                         }
+                    }
+                    KeyInput::Backspace | KeyInput::Delete if self.input.text_selected => {
+                        chars.clear();
+                        caret = 0;
+                        self.input.text_selected = false;
+                        out.changed = true;
                     }
                     KeyInput::Backspace if caret > 0 => {
                         caret -= 1;
@@ -404,10 +418,20 @@ impl<'a, 'g> Ui<'a, 'g> {
                         chars.remove(caret);
                         out.changed = true;
                     }
-                    KeyInput::Left => caret = caret.saturating_sub(1),
-                    KeyInput::Right => caret = (caret + 1).min(chars.len()),
-                    KeyInput::Home => caret = 0,
-                    KeyInput::End | KeyInput::SelectAll => caret = chars.len(),
+                    KeyInput::SelectAll => {
+                        self.input.text_selected = !chars.is_empty();
+                        caret = chars.len();
+                    }
+                    KeyInput::Left | KeyInput::Right | KeyInput::Home | KeyInput::End => {
+                        caret = match k {
+                            KeyInput::Left if self.input.text_selected => 0,
+                            KeyInput::Left => caret.saturating_sub(1),
+                            KeyInput::Right => (caret + 1).min(chars.len()),
+                            KeyInput::Home => 0,
+                            _ => chars.len(),
+                        };
+                        self.input.text_selected = false;
+                    }
                     KeyInput::Enter => out.submitted = true,
                     KeyInput::Escape => {
                         out.cancelled = true;
@@ -450,18 +474,25 @@ impl<'a, 'g> Ui<'a, 'g> {
             }
         };
         let st = TextStyle::new(crate::gfx::ts::BODY);
+        let before: String = buf.chars().take(self.input.caret).collect();
+        let caret_w = if before.is_empty() { 0.0 } else { self.c.measure(&before, &st, 10_000.0).0 };
+        let text_w = if buf.is_empty() { 0.0 } else { self.c.measure(buf, &st, 10_000.0).0 };
+        let scroll = if focused { (caret_w - inner.w + 3.0).max(0.0) } else { 0.0 };
+        self.c.clip(inner);
+        if focused && self.input.text_selected {
+            self.c.fill_rrect(Rect::new(inner.x - scroll, r.center().y - 9.0, text_w, 18.0), 2.0, Color::white(0.24));
+        }
         if buf.is_empty() {
             self.c.text(placeholder, inner, &st.color(palette::TEXT_FAINT));
         } else {
-            self.c.text(buf, inner, &st);
+            self.c.text(buf, Rect::new(inner.x - scroll, inner.y, text_w.max(inner.w) + 2.0, inner.h), &st);
         }
         if focused {
-            let before: String = buf.chars().take(self.input.caret).collect();
-            let (w, _) = if before.is_empty() { (0.0, 0.0) } else { self.c.measure(&before, &st, 10_000.0) };
-            let x = (inner.x + w + 0.5).min(inner.right());
+            let x = inner.x + caret_w - scroll + 0.5;
             let cy = r.center().y;
             self.c.line(Point::new(x, cy - 8.0), Point::new(x, cy + 8.0), Color::white(0.9), 1.5);
         }
+        self.c.unclip();
         out
     }
 
@@ -496,6 +527,7 @@ impl<'a, 'g> Ui<'a, 'g> {
         if self.input.focused != Some(id) {
             self.input.focused = Some(id);
             self.input.caret = len;
+            self.input.text_selected = false;
             self.wants_focus = Some(true);
         }
     }

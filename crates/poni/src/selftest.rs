@@ -3845,8 +3845,6 @@ impl SelfTest {
             st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
             st.oyenza.pro = Some(true);
         }
-        // Oyen in the Oyenza tab long since arrived: at rest in every picture.
-        st.ui.oyen_tab = Some((crate::oyen::TabMove::Arrive, f64::NEG_INFINITY));
         if scene.media_playing() {
             st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
         }
