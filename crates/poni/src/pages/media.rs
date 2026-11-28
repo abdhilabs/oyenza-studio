@@ -305,6 +305,86 @@ fn intersect(a: Rect, b: Rect) -> Rect {
 // ---------------------------------------------------------------- page
 
 pub fn height(st: &AppState) -> f32 {
+    #[cfg(target_os = "macos")]
+    if st.ui.pear_settings { return 200.0; }
+    content_height(st) + if cfg!(target_os = "macos") { 40.0 } else { 0.0 }
+}
+
+pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    #[cfg(target_os = "macos")]
+    {
+        if st.ui.pear_settings { draw_pear_settings(ui, st, area); return; }
+        let button = Rect::new(area.right() - 68.0, area.bottom() - 30.0, 68.0, 28.0);
+        if ui.pill(wid("pear.settings"), button, "Pear", None, crate::ui::PillStyle::Utility).clicked {
+            st.ui.pear_settings = true;
+            st.ui.pear_port = st.settings.pear_port.to_string();
+        }
+        let status = if st.settings.pear_enabled { st.pear.message } else { "Pear not connected" };
+        ui.c.text(status, Rect::new(area.x, button.y, (area.w - 78.0).max(0.0), 28.0), &TextStyle::footnote().color(palette::TEXT_DIM));
+        draw_content(ui, st, Rect::new(area.x, area.y, area.w, area.h - 40.0));
+    }
+    #[cfg(not(target_os = "macos"))]
+    draw_content(ui, st, area);
+}
+
+#[cfg(target_os = "macos")]
+fn draw_pear_settings(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    use crate::ui::PillStyle;
+    ui.c.text("Pear Desktop", Rect::new(area.x, area.y, area.w, 24.0), &TextStyle::headline());
+    ui.c.text("In Pear, enable API Server and set its hostname to 127.0.0.1.\nKeep authentication enabled, then connect and approve access in Pear.",
+        Rect::new(area.x, area.y + 30.0, area.w, 44.0), &TextStyle::footnote().color(palette::TEXT_DIM).wrap().top());
+    ui.c.text("Port", Rect::new(area.x, area.y + 82.0, 44.0, 34.0), &TextStyle::body());
+    ui.text_input(wid("pear.port"), Rect::new(area.x + 48.0, area.y + 82.0, 110.0, 34.0), &mut st.ui.pear_port, "26538", 5);
+    let port = st.ui.pear_port.parse::<u16>().ok().filter(|p| *p > 0);
+    let message = if port.is_none() { "Enter a port from 1 to 65535" } else { st.pear.message };
+    ui.c.text(message, Rect::new(area.x, area.y + 126.0, area.w, 32.0), &TextStyle::footnote().color(palette::TEXT_DIM).wrap());
+    let y = area.bottom() - 34.0;
+    let label = if st.settings.pear_enabled { "Reconnect" } else { "Connect" };
+    if ui.pill(wid("pear.connect"), Rect::new(area.x, y, 110.0, 34.0), label, None, PillStyle::Primary(st.accent)).clicked {
+        if let Some(port) = port {
+            st.settings.pear_port = port;
+            st.cmd(Command::PearConnect);
+            ui.blur();
+        }
+    }
+    if st.settings.pear_enabled && ui.pill(wid("pear.disconnect"), Rect::new(area.x + 120.0, y, 110.0, 34.0), "Disconnect", None, PillStyle::Utility).clicked {
+        st.cmd(Command::PearDisconnect);
+        ui.blur();
+    }
+    if ui.pill(wid("pear.back"), Rect::new(area.right() - 72.0, y, 72.0, 34.0), "Back", None, PillStyle::Utility).clicked {
+        st.ui.pear_settings = false;
+        ui.blur();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn pear_waiting(st: &AppState) -> bool {
+    st.settings.pear_enabled && st.media.as_ref().is_none_or(|m| m.app_id != crate::services::pear::APP_ID)
+}
+
+#[cfg(target_os = "macos")]
+fn draw_pear_waiting(ui: &mut Ui, st: &AppState, area: Rect) {
+    let tile = Rect::new(area.x, area.y, ART, ART);
+    ui.c.fill_rrect(tile, ART_RADIUS, palette::SURFACE);
+    ui.c.icon(Icon::Music, Rect::from_center(tile.center(), 40.0, 40.0), palette::TEXT_FAINT);
+    let x = tile.right() + GAP_ART;
+    let width = (area.right() - x).max(0.0);
+    ui.c.text("Pear Desktop", Rect::new(x, area.y + TITLE_Y, width, TITLE_H), &TextStyle::headline());
+    let hint = if st.pear.connected { "Choose a song in Pear" } else { "Connect to Pear to load your music" };
+    ui.c.text(hint, Rect::new(x, area.y + ARTIST_Y, width, 22.0), &TextStyle::body().color(palette::TEXT_DIM));
+    ui.c.fill_rrect(Rect::new(x, area.y + BAR_Y, width, BAR_H), BAR_H / 2.0, palette::TRACK);
+    ui.c.text("--:--", Rect::new(x, area.y + TIMES_Y, width, TIMES_H), &TextStyle::footnote().color(palette::TEXT_FAINT));
+    let centre = Point::new(x + width / 2.0, area.y + CONTROLS_CY);
+    let spacing = PLAY_D / 2.0 + SIDE_BTN / 2.0 + 20.0;
+    side_button(ui, wid("media_prev"), Point::new(centre.x - spacing, centre.y), Icon::Prev, false);
+    side_button(ui, wid("media_next"), Point::new(centre.x + spacing, centre.y), Icon::Next, false);
+    ui.c.fill_circle(centre, PLAY_D / 2.0, palette::SURFACE);
+    ui.c.icon(Icon::Play, Rect::from_center(centre, CONTROL_ICON, CONTROL_ICON), palette::TEXT_FAINT);
+}
+
+fn content_height(st: &AppState) -> f32 {
+    #[cfg(target_os = "macos")]
+    if pear_waiting(st) { return H_SESSION; }
     if let Some(h) = crate::pill::music::height(st) {
         return h;
     }
@@ -315,7 +395,9 @@ pub fn height(st: &AppState) -> f32 {
     }
 }
 
-pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
+fn draw_content(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    #[cfg(target_os = "macos")]
+    if pear_waiting(st) { draw_pear_waiting(ui, st, area); return; }
     if crate::pill::music::draw(ui, st, area) {
         return;
     }
@@ -1190,6 +1272,67 @@ fn draw_plain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pear_connection_rejects_invalid_ports_and_preserves_the_selected_port() {
+        use crate::gfx::{Bitmap, Gfx};
+        use crate::ui::{Input, MouseButton};
+        fn click(st: &mut AppState, id: &str) {
+            let mut gfx = Gfx::new(1.0);
+            let bitmap = Bitmap::new(600, 240, 1.0).unwrap();
+            let mut canvas = gfx.canvas(bitmap.ctx());
+            let mut hits = Vec::new();
+            let mut input = Input { clicked: Some((wid(id), MouseButton::Left)), ..Default::default() };
+            let mut ui = Ui::new(&mut canvas, &mut input, &mut hits, st.now);
+            draw_pear_settings(&mut ui, st, Rect::new(0.0, 0.0, 600.0, 200.0));
+        }
+        let mut st = AppState::new(Default::default(), Default::default());
+        assert!(!st.settings.pear_enabled);
+        st.ui.pear_settings = true;
+        for invalid in ["", "0", "65536", "localhost", "-1"] {
+            st.ui.pear_port = invalid.into();
+            click(&mut st, "pear.connect");
+            assert!(st.cmds.is_empty());
+        }
+        st.ui.pear_port = "26539".into();
+        click(&mut st, "pear.connect");
+        assert_eq!(st.settings.pear_port, 26539);
+        assert_eq!(st.cmds, vec![Command::PearConnect]);
+        click(&mut st, "pear.back");
+        assert!(!st.ui.pear_settings);
+    }
+
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pear_keeps_its_player_while_waiting_and_does_not_control_another_app() {
+        use crate::gfx::{Bitmap, Gfx};
+        use crate::ui::{Input, MouseButton};
+        let mut st = AppState::new(Default::default(), Default::default());
+        st.settings.pear_enabled = true;
+        // Even an old native snapshot cannot turn this into another player's UI.
+        st.media = Some(MediaSession {
+            app_id: "spotify".into(), app_name: "Spotify".into(), title: "Other song".into(), artist: String::new(), album: String::new(),
+            art: None, art_color: None, timeline: Default::default(), can_prev: true, can_next: true, can_play_pause: true, can_seek: true, track_key: "other".into(),
+        });
+        for connected in [false, true] {
+            st.pear.connected = connected;
+            assert!(pear_waiting(&st));
+            assert_eq!(height(&st), H_SESSION + 40.0);
+            let mut gfx = Gfx::new(1.0);
+            let bitmap = Bitmap::new(600, 240, 1.0).unwrap();
+            let mut canvas = gfx.canvas(bitmap.ctx());
+            let mut hits = Vec::new();
+            let mut input = Input { clicked: Some((wid("media_play"), MouseButton::Left)), ..Default::default() };
+            let mut ui = Ui::new(&mut canvas, &mut input, &mut hits, st.now);
+            draw(&mut ui, &mut st, Rect::new(0.0, 0.0, 600.0, H_SESSION + 40.0));
+            assert!(st.cmds.is_empty(), "empty Pear controls must not play another app's song");
+            assert!(!hits.iter().any(|h| h.id == wid("media_play")));
+        }
+        st.settings.pear_enabled = false;
+        assert!(!pear_waiting(&st));
+    }
 
     #[test]
     fn lyric_size_glides_and_rests_on_whole_layouts() {

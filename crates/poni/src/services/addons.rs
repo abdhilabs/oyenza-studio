@@ -510,11 +510,11 @@ mod tests {
     use poni_core::addons::JAPANESE_READINGS;
 
     #[test]
-    fn a_pro_add_on_s_files_come_only_with_pro() {
+    fn local_add_on_files_follow_the_switch_without_pro() {
         use poni_core::addons::{DOWNLOADER, PRAYER_TIMES};
-        // Switched on: kept (and fetched) with Pro, left as they are without it.
+        // Switched on: local add-ons are kept and fetched regardless of account tier.
         assert_eq!(wanted(&DOWNLOADER, true, true), Some(true));
-        assert_eq!(wanted(&DOWNLOADER, true, false), None);
+        assert_eq!(wanted(&DOWNLOADER, true, false), Some(true));
         for pro in [true, false] {
             // Switched off: deleted, Pro or not.
             assert_eq!(wanted(&DOWNLOADER, false, pro), Some(false));

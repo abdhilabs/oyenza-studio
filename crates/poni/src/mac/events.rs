@@ -99,6 +99,7 @@ pub enum OyenzaEvent {
 
 #[allow(dead_code)]
 pub enum AppEvent {
+    Pear(crate::services::pear::Event),
     /// The current media session changed (None = nothing playing / no session).
     Media(Option<MediaSession>),
     /// Only the timeline/playback state of the current track changed.

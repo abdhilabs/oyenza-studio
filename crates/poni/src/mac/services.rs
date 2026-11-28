@@ -27,6 +27,8 @@ pub mod fullscreen;
 pub mod http;
 #[path = "services/keychain.rs"]
 pub mod keychain;
+#[path = "services/pear.rs"]
+pub mod pear;
 #[path = "services/media.rs"]
 pub mod media;
 #[path = "services/mediaremote.rs"]

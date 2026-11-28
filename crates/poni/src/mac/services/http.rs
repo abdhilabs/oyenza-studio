@@ -124,6 +124,13 @@ impl NoRedirect {
 }
 
 impl Client {
+    /// Uses the private session's redirect policy for a local WebSocket.
+    pub fn websocket(&self, url: &NSURL) -> Retained<objc2_foundation::NSURLSessionWebSocketTask> {
+        let request = NSMutableURLRequest::requestWithURL(url);
+        request.setTimeoutInterval(8.0);
+        self.own.as_ref().expect("private client").webSocketTaskWithRequest(&request)
+    }
+
     pub fn new(user_agent: &str) -> Result<Self, FetchError> {
         Ok(Client { user_agent: user_agent.to_string(), own: None })
     }

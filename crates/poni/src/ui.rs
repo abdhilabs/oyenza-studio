@@ -136,6 +136,7 @@ pub struct TextInputResp {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum InputLook {
     Box,
+    Multiline,
     Row { accent: Color, icon: Option<Icon> },
 }
 
@@ -367,6 +368,11 @@ impl<'a, 'g> Ui<'a, 'g> {
         self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Box)
     }
 
+    /// Free text editor. Enter inserts a new line; Esc cancels.
+    pub fn text_area(&mut self, id: WidgetId, r: Rect, buf: &mut String, placeholder: &str, max_chars: usize) -> TextInputResp {
+        self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Multiline)
+    }
+
     /// A list-row style field: no box until hovered/focused, a leading icon in
     /// the same column as list checkboxes (centred at x+18, text at x+36), and
     /// an accent focus ring.
@@ -391,7 +397,7 @@ impl<'a, 'g> Ui<'a, 'g> {
             let mut caret = self.input.caret.min(chars.len());
             for k in keys {
                 match k {
-                    KeyInput::Char(c) if !c.is_control() => {
+                    KeyInput::Char(c) if !c.is_control() || (look == InputLook::Multiline && c == '\n') => {
                         if self.input.text_selected {
                             chars.clear();
                             caret = 0;
@@ -432,6 +438,18 @@ impl<'a, 'g> Ui<'a, 'g> {
                         };
                         self.input.text_selected = false;
                     }
+                    KeyInput::Enter if look == InputLook::Multiline => {
+                        if self.input.text_selected {
+                            chars.clear();
+                            caret = 0;
+                            self.input.text_selected = false;
+                        }
+                        if chars.len() < max_chars {
+                            chars.insert(caret, '\n');
+                            caret += 1;
+                            out.changed = true;
+                        }
+                    }
                     KeyInput::Enter => out.submitted = true,
                     KeyInput::Escape => {
                         out.cancelled = true;
@@ -451,7 +469,7 @@ impl<'a, 'g> Ui<'a, 'g> {
         }
         // Draw.
         let inner = match look {
-            InputLook::Box => {
+            InputLook::Box | InputLook::Multiline => {
                 let bg = if focused { Color::white(0.13) } else if resp.hovered { Color::white(0.1) } else { palette::SURFACE };
                 self.c.fill_rrect(r, 9.0, bg);
                 if focused {
@@ -474,6 +492,38 @@ impl<'a, 'g> Ui<'a, 'g> {
             }
         };
         let st = TextStyle::new(crate::gfx::ts::BODY);
+        if look == InputLook::Multiline {
+            let inner = inner.inset(0.0, 8.0);
+            let before: String = buf.chars().take(self.input.caret).collect();
+            let row = before.chars().filter(|&c| c == '\n').count();
+            let line_before = before.rsplit('\n').next().unwrap_or("");
+            let caret_w = self.c.measure(line_before, &st, 1_000_000.0).0;
+            let line_h = 22.0;
+            let scroll_y = if focused { ((row + 1) as f32 * line_h - inner.h).max(0.0) } else { 0.0 };
+            let scroll_x = if focused { (caret_w - inner.w + 3.0).max(0.0) } else { 0.0 };
+            self.c.clip(inner);
+            if buf.is_empty() {
+                self.c.text(placeholder, inner, &st.clone().color(palette::TEXT_FAINT).top());
+            } else {
+                for (i, line) in buf.split('\n').enumerate() {
+                    let y = inner.y + i as f32 * line_h - scroll_y;
+                    if y + line_h < inner.y || y > inner.bottom() { continue; }
+                    let width = self.c.measure(line, &st, 1_000_000.0).0;
+                    let r = Rect::new(inner.x - scroll_x, y, width.max(inner.w) + 2.0, line_h);
+                    if focused && self.input.text_selected {
+                        self.c.fill_rrect(r, 2.0, Color::white(0.24));
+                    }
+                    self.c.text(line, r, &st);
+                }
+            }
+            if focused {
+                let x = inner.x + caret_w - scroll_x;
+                let y = inner.y + row as f32 * line_h - scroll_y;
+                self.c.line(Point::new(x, y + 3.0), Point::new(x, y + 19.0), Color::white(0.9), 1.5);
+            }
+            self.c.unclip();
+            return out;
+        }
         let before: String = buf.chars().take(self.input.caret).collect();
         let caret_w = if before.is_empty() { 0.0 } else { self.c.measure(&before, &st, 10_000.0).0 };
         let text_w = if buf.is_empty() { 0.0 } else { self.c.measure(buf, &st, 10_000.0).0 };

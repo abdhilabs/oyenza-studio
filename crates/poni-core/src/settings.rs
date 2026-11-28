@@ -63,6 +63,9 @@ fn version_zero() -> u32 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Optional Pear Desktop connection on this Mac (loopback only).
+    pub pear_enabled: bool,
+    pub pear_port: u16,
     /// Missing in files written before versioning (treated as 0).
     #[serde(default = "version_zero")]
     pub settings_version: u32,
@@ -260,6 +263,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             settings_version: SETTINGS_VERSION,
+            pear_enabled: false,
+            pear_port: 26538,
             theme: Theme::Classic,
             idle_style: IdleStyle::Clock,
             use_24h: true,
@@ -353,6 +358,7 @@ impl Settings {
 
     /// Clamp values a user may have hand-edited into nonsense.
     pub fn sanitized(mut self) -> Self {
+        if self.pear_port == 0 { self.pear_port = 26538; }
         // Only untouched old defaults move.
         // v2: hover opens after a 220 ms dwell (140 ms caught pointers on
         // their way to browser tabs).
@@ -405,6 +411,15 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pear_is_opt_in_and_an_invalid_port_uses_its_default() {
+        let old: super::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.pear_enabled);
+        assert_eq!(old.pear_port, 26538);
+        let invalid: super::Settings = serde_json::from_str(r#"{"pear_port":0}"#).unwrap();
+        assert_eq!(invalid.sanitized().pear_port, 26538);
+    }
+
     use super::*;
 
     #[test]

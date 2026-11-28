@@ -733,9 +733,9 @@ mod tests {
         // with Studio Pro; account access stays in Settings.
         use PageKind::*;
         let mut st = state();
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Addons]);
+        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Ai, Addons]);
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Addons]);
+        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Ai, Addons]);
         st.oyenza.pro = Some(true);
         assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Ai, Addons]);
         // Add-on pages follow the built-in pages, before the "+".
@@ -768,20 +768,20 @@ mod tests {
         st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "addons".into()];
         st.page = Focus;
         // The "+" cannot be hidden; Oyenza never has a tab.
-        assert_eq!(tabs(&st), [Media, Shelf, Focus, Addons]);
+        assert_eq!(tabs(&st), [Media, Shelf, Focus, Ai, Addons]);
         assert_eq!(first_tab(&st), Media);
         // Opened from elsewhere (a meeting's notice opens Today): its tab
         // shows while it's open, and stepping on leaves it behind.
         st.page = Today;
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Focus, Addons]);
+        assert_eq!(tabs(&st), [Media, Today, Shelf, Focus, Ai, Addons]);
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));
-        // Every one of them hidden: the island opens on Add-ons.
+        // Every built-in tab hidden: the enabled AI add-on is first.
         st.settings.hidden_tabs = PageKind::HIDEABLE.iter().map(|p| p.key().to_string()).collect();
         st.page = Oyenza;
-        assert_eq!(tabs(&st), [Addons]);
-        assert_eq!(first_tab(&st), Addons);
+        assert_eq!(tabs(&st), [Ai, Addons]);
+        assert_eq!(first_tab(&st), Ai);
         // A start on a hidden page opens on the first tab instead.
         let mut settings = poni_core::settings::Settings::default();
         settings.start_page = "today".into();
@@ -837,13 +837,13 @@ mod tests {
     }
 
     #[test]
-    fn ai_has_a_tab_only_with_studio_pro_and_never_makes_the_window_taller() {
+    fn ai_is_available_without_studio_pro_and_never_makes_the_window_taller() {
         let mut st = state();
-        assert!(!tabs(&st).contains(&PageKind::Ai), "signed out");
+        assert!(tabs(&st).contains(&PageKind::Ai), "signed out");
         st.oyenza.link = OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
-        assert!(!tabs(&st).contains(&PageKind::Ai), "before the server's answer");
+        assert!(tabs(&st).contains(&PageKind::Ai), "before the server's answer");
         st.oyenza.pro = Some(false);
-        assert!(!tabs(&st).contains(&PageKind::Ai), "an account without Pro");
+        assert!(tabs(&st).contains(&PageKind::Ai), "an account without Pro");
         st.oyenza.pro = Some(true);
         assert!(tabs(&st).contains(&PageKind::Ai), "on with Pro, nothing to switch on");
         st.settings.set_addon(poni_core::addons::AI_USAGE.id, false);
@@ -851,7 +851,7 @@ mod tests {
         assert_eq!(PageKind::from_key("ai"), PageKind::Ai);
         // Pro isn't known yet at start: an island last open on the AI tab opens on the first tab.
         let store = Store { last_page: "ai".into(), ..Store::default() };
-        assert_eq!(AppState::new(Settings { remember_page: true, ..Settings::default() }, store).page, PageKind::ALL[0]);
+        assert_eq!(AppState::new(Settings { remember_page: true, ..Settings::default() }, store).page, PageKind::Ai);
         assert!(content_height(PageKind::Ai, &st) <= content_height(PageKind::System, &st));
     }
 
@@ -895,22 +895,22 @@ mod tests {
     }
 
     #[test]
-    fn downloads_has_a_tab_only_with_studio_pro() {
+    fn downloads_is_available_without_studio_pro() {
         for (page, addon) in [(PageKind::Downloads, poni_core::addons::DOWNLOADER)] {
             let mut st = state();
             st.downloader_offered = true;
             st.settings.set_addon(addon.id, true);
             st.addons.insert(addon.id, poni_core::addons::Status::Ready);
-            assert!(!tabs(&st).contains(&page), "{}: signed out", addon.id);
+            assert!(tabs(&st).contains(&page), "{}: signed out", addon.id);
             st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-            assert!(!tabs(&st).contains(&page), "{}: before the server's answer", addon.id);
+            assert!(tabs(&st).contains(&page), "{}: before the server's answer", addon.id);
             st.oyenza.pro = Some(false);
-            assert!(!tabs(&st).contains(&page), "{}: an account without Pro", addon.id);
+            assert!(tabs(&st).contains(&page), "{}: an account without Pro", addon.id);
             st.oyenza.pro = Some(true);
             assert!(tabs(&st).contains(&page), "{}", addon.id);
             // Signed out again: gone, whatever the server said before.
             st.oyenza.link = OyenzaLink::Off;
-            assert!(!tabs(&st).contains(&page), "{}", addon.id);
+            assert!(tabs(&st).contains(&page), "{}", addon.id);
             // Pro isn't known yet at start: an island last open on its page opens on the first tab.
             let store = Store { last_page: page.key().into(), ..Store::default() };
             let mut settings = Settings { remember_page: true, ..Settings::default() };
@@ -959,7 +959,7 @@ mod tests {
         assert!(!tabs(&st).contains(&Ielts), "off for everyone until switched on");
         st.addons.insert("ielts", poni_core::addons::Status::Ready);
         st.addons.insert("health", poni_core::addons::Status::Ready);
-        assert_eq!(&tabs(&st)[5..], [Health, Ielts, Addons]);
+        assert_eq!(&tabs(&st)[6..], [Health, Ielts, Addons]);
         // Signed out it shows the sign-in card; signed in, every state is as
         // tall, and never taller than System: the window keeps its size.
         let signed_out = content_height(Ielts, &st);

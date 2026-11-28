@@ -506,6 +506,9 @@ pub struct App {
     phone_offer: Vec<String>,
     /// What Music and Spotify play, and the lyrics worker.
     media: Option<services::media::MediaService>,
+    pear: Option<services::pear::PearService>,
+    pear_native: Option<crate::state::MediaSession>,
+    pear_selected: bool,
     lyrics: Option<services::lyrics::LyricsService>,
     /// The add-ons' downloader: only while an add-on is switched on.
     addons: Option<services::addons::AddonService>,
@@ -678,6 +681,9 @@ impl App {
             phone: None,
             phone_offer: Vec::new(),
             media: None,
+            pear: None,
+            pear_native: None,
+            pear_selected: false,
             lyrics: None,
             addons: None,
             downloader: None,
@@ -1103,7 +1109,7 @@ impl App {
     /// add-on's files (the Downloader's tools) wait for Pro (`pro_changed`).
     fn sync_addons(&mut self) {
         let on: Vec<&'static str> = pages::addons::OFFERED.iter().filter(|a| a.downloads() && self.st.settings.addon_on(a.id)).map(|a| a.id).collect();
-        let pro = self.st.studio_pro() == Some(true);
+        let pro = self.st.feature_access() == Some(true);
         match &self.addons {
             Some(svc) => {
                 for a in pages::addons::OFFERED {
@@ -1586,6 +1592,7 @@ impl App {
     fn set_away(&mut self, asleep: Option<bool>, locked: Option<bool>) {
         let was = self.away.0 || self.away.1;
         self.away = (asleep.unwrap_or(self.away.0), locked.unwrap_or(self.away.1));
+        self.watch_pear();
         let now = self.away.0 || self.away.1;
         if now == was {
             return;
@@ -1640,7 +1647,7 @@ impl App {
     pub fn on_event(&mut self, ev: AppEvent) {
         let now = clock::mono();
         self.st.now = now;
-        let media_before = matches!(ev, AppEvent::Media(_) | AppEvent::MediaTimeline { .. }).then(|| self.media_snapshot());
+        let media_before = matches!(ev, AppEvent::Media(_) | AppEvent::MediaTimeline { .. } | AppEvent::Pear(_)).then(|| self.media_snapshot());
         // What the Settings window shows that a service reports.
         let shown = matches!(ev, AppEvent::Update(_) | AppEvent::Oyenza(_) | AppEvent::Addon { .. } | AppEvent::Usage(_) | AppEvent::Located(_));
         if let Some(s) = self.settings_ui.as_mut().filter(|_| shown) {
@@ -1650,39 +1657,31 @@ impl App {
         // displays asleep) wait for the next frame something else asks for:
         // the pill catches up then, as nothing else of it moves on its own.
         let unseen = matches!(ev, AppEvent::Download { line: poni_core::ytdlp::Line::Progress { .. }, .. }) && (self.away.0 || self.away.1);
+        self.watch_pear();
         match ev {
-            AppEvent::Media(session) => {
-                let prev_key = self.st.media.as_ref().map(|m| m.track_key.clone());
-                match session {
-                    Some(mut s) => {
-                        // Keep already-decoded art if the track didn't change.
-                        if s.art.is_none() {
-                            if let Some(prev) = &self.st.media {
-                                if prev.track_key == s.track_key {
-                                    s.art = prev.art.clone();
-                                    s.art_color = prev.art_color;
-                                }
-                            }
-                        }
-                        let changed = prev_key.as_deref() != Some(s.track_key.as_str());
-                        if changed {
-                            self.st.lyrics = LyricsState { track_key: s.track_key.clone(), status: LyricsStatus::Idle, ..Default::default() };
-                            if self.st.settings.lyrics && !s.title.is_empty() {
-                                if let Some(l) = self.lyrics.as_ref() {
-                                    self.st.lyrics.status = LyricsStatus::Loading;
-                                    l.request(&s);
-                                }
-                            }
-                        }
-                        self.st.media = Some(s);
+            AppEvent::Pear(event) => {
+                let active = self.st.settings.pear_enabled && !self.away.0 && !self.away.1 && !self.st.power.saver;
+                match event {
+                    services::pear::Event::Status(status) if self.st.settings.pear_enabled && (!status.connected || active) => {
+                        let connected = status.connected;
+                        self.st.pear = status;
+                        if !connected { self.apply_media(None); }
                     }
-                    None => {
-                        self.st.media = None;
-                        self.st.lyrics = LyricsState::default();
+                    services::pear::Event::Media(media) if active => {
+                        self.st.pear.connected = true;
+                        self.apply_media(media);
                     }
+                    _ => {}
                 }
             }
+            AppEvent::Media(session) => {
+                self.pear_native = session.clone();
+                if self.st.settings.pear_enabled { return; }
+                self.apply_media(session);
+            }
             AppEvent::MediaTimeline { track_key, timeline } => {
+                if let Some(m) = self.pear_native.as_mut().filter(|m| m.track_key == track_key) { m.timeline = timeline; }
+                if self.st.settings.pear_enabled { return; }
                 if let Some(m) = self.st.media.as_mut() {
                     if m.track_key == track_key {
                         m.timeline = timeline;
@@ -1690,6 +1689,11 @@ impl App {
                 }
             }
             AppEvent::MediaArt { track_key, art } => {
+                if let Some(m) = self.pear_native.as_mut().filter(|m| m.track_key == track_key) {
+                    m.art_color = art.as_ref().map(|a| a.accent_color());
+                    m.art = art.clone();
+                }
+                if self.st.settings.pear_enabled { return; }
                 if let Some(m) = self.st.media.as_mut() {
                     if m.track_key == track_key {
                         m.art_color = art.as_ref().map(|a| a.accent_color());
@@ -1736,6 +1740,7 @@ impl App {
             AppEvent::Power(p) => {
                 let old = self.st.power;
                 self.st.power = p;
+                self.watch_pear();
                 self.tell_oyenza_activity();
                 self.set_usage_watch();
                 if old.saver && !p.saver {
@@ -2480,7 +2485,7 @@ impl App {
                     }
                 } else if self.text_focus
                     && self.input.pressed_id != self.input.focused
-                    && (self.st.page != PageKind::Tasks || self.input.pressed_id.is_none())
+                    && (!(matches!(self.st.page, PageKind::Tasks | PageKind::Script) || (self.st.page == PageKind::Media && self.st.ui.pear_settings)) || self.input.pressed_id.is_none())
                 {
                     // Blank space releases the keyboard; Tasks' controls keep it until their action completes.
                     self.blur_text();
@@ -2568,7 +2573,7 @@ impl App {
                     match text.as_str() {
                         "v" => {
                             if let Some(t) = services::clipboard::read_text() {
-                                self.input.keys.extend(t.chars().filter(|c| !c.is_control()).map(KeyInput::Char));
+                                self.input.keys.extend(t.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || (*c == '\n' && self.input.focused == Some(wid("script.editor")))).map(KeyInput::Char));
                             }
                         }
                         "a" => self.input.keys.push(KeyInput::SelectAll),
@@ -2891,8 +2896,26 @@ impl App {
         let cmds = std::mem::take(&mut self.st.cmds);
         for c in cmds {
             match c {
+                Command::PearConnect => {
+                    self.st.settings.pear_enabled = true;
+                    self.select_pear();
+                    self.st.pear.message = "Connecting to Pear Desktop…";
+                    self.st.pear.connected = false;
+                    if self.pear.is_none() { self.pear = Some(services::pear::PearService::start(self.sink.clone())); }
+                    if let Some(p) = &mut self.pear { p.connect(self.st.settings.pear_port); }
+                    self.st.cmd(Command::SaveSettings);
+                }
+                Command::PearDisconnect => {
+                    self.st.settings.pear_enabled = false;
+                    self.st.pear = Default::default();
+                    if let Some(p) = &mut self.pear { p.disconnect(); }
+                    self.select_pear();
+                    self.st.cmd(Command::SaveSettings);
+                }
                 Command::Media(m) => {
-                    if let Some(s) = self.media.as_ref() {
+                    if self.st.settings.pear_enabled {
+                        if let Some(p) = &self.pear { p.command(m.clone()); }
+                    } else if let Some(s) = self.media.as_ref() {
                         s.command(m.clone());
                     }
                     // Optimistic UI for play/pause: the player's confirmation will match.
@@ -3198,7 +3221,7 @@ impl App {
     fn on_oyenza(&mut self, ev: OyenzaEvent) {
         let now = self.st.now;
         let link_before = self.st.oyenza.link.clone();
-        let pro_before = self.st.studio_pro() == Some(true);
+        let pro_before = self.st.feature_access() == Some(true);
         match ev {
             OyenzaEvent::Restored { account } => {
                 self.st.oyenza.link = OyenzaLink::Connected { account };
@@ -3320,7 +3343,7 @@ impl App {
             self.refresh_menu();
             self.layout_surface();
         }
-        if (self.st.studio_pro() == Some(true)) != pro_before {
+        if (self.st.feature_access() == Some(true)) != pro_before {
             self.pro_changed();
         }
     }
@@ -3339,7 +3362,7 @@ impl App {
     /// (`AddonService::set_pro`). Its tab follows by itself (`downloader_on`),
     /// and its page on screen leaves for Add-ons (`tick`).
     fn pro_changed(&mut self) {
-        let pro = self.st.studio_pro() == Some(true);
+        let pro = self.st.feature_access() == Some(true);
         if !pro {
             self.downloads_off();
         }
@@ -3565,7 +3588,55 @@ impl App {
         self.st.unix = clock::unix_now();
     }
 
+    fn apply_media(&mut self, session: Option<crate::state::MediaSession>) {
+        let prev_key = self.st.media.as_ref().map(|m| m.track_key.clone());
+        match session {
+            Some(mut s) => {
+                // Keep already-decoded art if the track didn't change.
+                if s.art.is_none() {
+                    if let Some(prev) = &self.st.media {
+                        if prev.track_key == s.track_key {
+                            s.art = prev.art.clone();
+                            s.art_color = prev.art_color;
+                        }
+                    }
+                }
+                let changed = prev_key.as_deref() != Some(s.track_key.as_str());
+                if changed {
+                    self.st.lyrics = LyricsState { track_key: s.track_key.clone(), status: LyricsStatus::Idle, ..Default::default() };
+                    if self.st.settings.lyrics && !s.title.is_empty() {
+                        if let Some(l) = self.lyrics.as_ref() {
+                            self.st.lyrics.status = LyricsStatus::Loading;
+                            l.request(&s);
+                        }
+                    }
+                }
+                self.st.media = Some(s);
+            }
+            None => {
+                self.st.media = None;
+                self.st.lyrics = LyricsState::default();
+            }
+        }
+    }
+
+    fn select_pear(&mut self) {
+        let selected = self.st.settings.pear_enabled;
+        if self.pear_selected != selected {
+            self.pear_selected = selected;
+            self.apply_media(if selected { None } else { self.pear_native.clone() });
+        }
+    }
+
+    fn watch_pear(&mut self) {
+        self.select_pear();
+        let active = self.st.settings.pear_enabled && !self.away.0 && !self.away.1 && !self.st.power.saver;
+        if active && self.pear.is_none() { self.pear = Some(services::pear::PearService::start(self.sink.clone())); }
+        if let Some(p) = &mut self.pear { p.watch(active, self.st.settings.pear_port); }
+    }
+
     fn tick(&mut self) {
+        self.watch_pear();
         let now = self.st.now;
         if let Some(h) = &self.st.hud {
             if now >= h.until {

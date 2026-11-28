@@ -1264,10 +1264,10 @@ mod tests {
         let mut mac = with_downloads(AppState::new(Settings::default(), Store::default()), 1);
         mac.downloader_offered = false;
         assert_eq!(current_activity(&mac), None);
-        // Nor for an account without Studio Pro.
+        // A local account without Pro can still use the Downloader.
         let mut free = with_downloads(AppState::new(Settings::default(), Store::default()), 1);
         free.oyenza.pro = Some(false);
-        assert_eq!(current_activity(&free), None);
+        assert_eq!(current_activity(&free), Some(Activity::Download));
     }
 
     #[test]

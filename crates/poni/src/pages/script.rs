@@ -147,6 +147,7 @@ pub fn toggle(st: &mut AppState) {
 
 /// A new script: from the top, paused, saved.
 pub fn set_text(st: &mut AppState, text: String) {
+    st.ui.script_draft = None;
     st.store.script.text = text;
     st.script = Reader::default();
     st.cmd(Command::SaveStore);
@@ -173,7 +174,7 @@ pub fn take_drop(st: &mut AppState, paths: &[String]) -> bool {
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let mut cache = take_cache();
-    if st.store.script.is_empty() {
+    if st.store.script.is_empty() || st.ui.script_draft.is_some() {
         draw_empty(ui, st, area);
         cache.last_t = None;
     } else {
@@ -186,17 +187,23 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
 }
 
 fn draw_empty(ui: &mut Ui, st: &mut AppState, area: Rect) {
-    let top = Rect::new(area.x, area.y, area.w, area.h - 52.0);
-    super::empty_state(ui, top, Icon::Script, "Paste a script to read", "Copy it anywhere, then press Paste. Or drop a .txt file here.");
-    let label = "Paste";
-    let w = ui.pill_width(label, true, false);
-    let r = Rect::new(area.center().x - w / 2.0, top.bottom() - 6.0, w, PILL_REGULAR);
-    if ui.pill(wid("script.paste.empty"), r, label, Some(Icon::Clipboard), PillStyle::Primary(st.accent)).clicked {
+    let mut draft = st.ui.script_draft.take().unwrap_or_else(|| st.store.script.text.clone());
+    let editor = Rect::new(area.x, area.y, area.w, area.h - PILL_REGULAR - BAR_GAP);
+    let response = ui.text_area(wid("script.editor"), editor, &mut draft, "Type your script here. Enter adds a new line.", model::MAX_CHARS);
+    let y = area.bottom() - PILL_REGULAR;
+    let save = Rect::new(area.x, y, 92.0, PILL_REGULAR);
+    let paste = Rect::new(save.right() + PILL_GAP, y, 92.0, PILL_REGULAR);
+    let cancel = Rect::new(paste.right() + PILL_GAP, y, 92.0, PILL_REGULAR);
+    if ui.pill(wid("script.save"), save, "Save", None, PillStyle::Primary(st.accent)).clicked && !draft.trim().is_empty() {
+        set_text(st, model::clean(&draft));
+        ui.blur();
+    } else if ui.pill(wid("script.editor.paste"), paste, "Paste", Some(Icon::Clipboard), PillStyle::Utility).clicked {
         st.cmd(Command::ScriptPaste);
-    }
-    if let Some(text) = live_note(ui, st) {
-        let y = r.bottom() + 4.0;
-        ui.c.text(text, Rect::new(area.x, y, area.w, 16.0), &TextStyle::footnote().color(palette::TEXT_DIM).center());
+        ui.blur();
+    } else if response.cancelled || ui.pill(wid("script.editor.cancel"), cancel, "Cancel", None, PillStyle::Utility).clicked {
+        ui.blur();
+    } else {
+        st.ui.script_draft = Some(draft);
     }
 }
 
@@ -367,10 +374,16 @@ fn draw_bar(ui: &mut Ui, st: &mut AppState, area: Rect, y: f32, lines: &[Line], 
         st.cmd(Command::ScriptPaste);
     }
 
-    let mut right = paste_r.x;
+    let edit_r = Rect::new(paste_r.x - PILL_GAP - 52.0, y, 52.0, PILL_REGULAR);
+    if ui.pill(wid("script.edit"), edit_r, "Edit", None, PillStyle::Utility).clicked {
+        st.script.stop(now);
+        st.ui.script_draft = Some(st.store.script.text.clone());
+        ui.focus_text(wid("script.editor"), st.store.script.text.chars().count());
+    }
+    let mut right = edit_r.x;
     let mut hint = None;
     if st.recorder {
-        let record_r = btn(paste_r.x - PILL_GAP - ICON_BTN);
+        let record_r = btn(edit_r.x - PILL_GAP - ICON_BTN);
         let resp = ui.icon_button(wid("script.record"), record_r, Icon::Record, palette::RED, RECORD_ICON);
         ui.c.icon(Icon::Circle, Rect::from_center(record_r.center(), RECORD_ICON, RECORD_ICON), palette::TEXT_DIM);
         if resp.clicked {
@@ -440,4 +453,41 @@ fn draw_drop_hint(ui: &mut Ui, area: Rect) {
 fn smoothstep(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::gfx::{Bitmap, Gfx};
+    use crate::ui::{Input, MouseButton};
+
+    fn frame(st: &mut AppState, input: &mut Input) {
+        let mut gfx = Gfx::new(1.0);
+        let bitmap = Bitmap::new(600, 240, 1.0).unwrap();
+        let mut canvas = gfx.canvas(bitmap.ctx());
+        let mut hits = Vec::new();
+        let mut ui = Ui::new(&mut canvas, input, &mut hits, st.now);
+        draw(&mut ui, st, Rect::new(0.0, 0.0, 600.0, HEIGHT));
+        input.end_frame();
+    }
+
+    #[test]
+    fn type_multiline_save_edit_and_cancel() {
+        let mut st = AppState::new(Default::default(), Default::default());
+        let mut input = Input { clicked: Some((wid("script.editor"), MouseButton::Left)), ..Default::default() };
+        frame(&mut st, &mut input);
+        input.keys = vec![KeyInput::Char('日'), KeyInput::Enter, KeyInput::Char('B')];
+        frame(&mut st, &mut input);
+        assert_eq!(st.ui.script_draft.as_deref(), Some("日\nB"));
+        input.clicked = Some((wid("script.save"), MouseButton::Left));
+        frame(&mut st, &mut input);
+        assert_eq!(st.store.script.text, "日\nB");
+        assert!(st.ui.script_draft.is_none());
+        input.clicked = Some((wid("script.edit"), MouseButton::Left));
+        frame(&mut st, &mut input);
+        input.keys = vec![KeyInput::SelectAll, KeyInput::Char('X'), KeyInput::Escape];
+        frame(&mut st, &mut input);
+        assert_eq!(st.store.script.text, "日\nB");
+        assert!(st.ui.script_draft.is_none());
+    }
 }

@@ -165,6 +165,10 @@ pub enum NotesCmd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    #[cfg(target_os = "macos")]
+    PearConnect,
+    #[cfg(target_os = "macos")]
+    PearDisconnect,
     Media(MediaCmd),
     /// Open a file/folder with its default handler.
     OpenPath(String),

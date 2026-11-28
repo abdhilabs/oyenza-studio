@@ -322,6 +322,11 @@ impl PhoneDrop {
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
     pub task_input: String,
+    pub script_draft: Option<String>,
+    #[cfg(target_os = "macos")]
+    pub pear_settings: bool,
+    #[cfg(target_os = "macos")]
+    pub pear_port: String,
     /// Task being edited and the unfinished new-task draft to restore afterward.
     pub task_edit: Option<(u64, String)>,
     pub task_scroll: f32,
@@ -761,6 +766,8 @@ pub struct AppState {
     pub local: LocalDateTime,
     pub unix: i64,
     pub media: Option<MediaSession>,
+    #[cfg(target_os = "macos")]
+    pub pear: crate::services::pear::Status,
     pub lyrics: LyricsState,
     pub pomodoro: Pomodoro,
     pub volume: VolumeState,
@@ -882,6 +889,8 @@ impl AppState {
             local: LocalDateTime::default(),
             unix: 0,
             media: None,
+            #[cfg(target_os = "macos")]
+            pear: Default::default(),
             lyrics: LyricsState::default(),
             pomodoro,
             volume: VolumeState::default(),
@@ -1016,7 +1025,7 @@ impl AppState {
     /// The Downloader add-on is on, with its tools in place, for an account
     /// with Studio Pro: the Downloads tab shows.
     pub fn downloader_on(&self) -> bool {
-        self.downloader_offered && self.studio_pro() == Some(true) && self.addon(poni_core::addons::DOWNLOADER.id) == AddonStatus::Ready
+        self.downloader_offered && self.feature_access() == Some(true) && self.addon(poni_core::addons::DOWNLOADER.id) == AddonStatus::Ready
     }
 
     /// Notifications is on: its tab shows, and new notifications from the
@@ -1033,16 +1042,21 @@ impl AppState {
         p.hideable() && self.settings.hidden_tabs.iter().any(|k| k == p.key())
     }
 
-    /// The IELTS add-on is on, and the server hasn't said the account is
-    /// without Studio Pro: the IELTS tab shows (signed out, its sign-in card).
+    /// The IELTS add-on is on (signed out, its sign-in card shows).
     pub fn ielts_on(&self) -> bool {
-        self.addon(poni_core::addons::IELTS.id) == AddonStatus::Ready && self.oyenza.pro != Some(false)
+        self.addon(poni_core::addons::IELTS.id) == AddonStatus::Ready
     }
 
     /// AI usage is on: the AI tab shows and its readers may run. It takes an
-    /// account the server says has Studio Pro.
+    /// local feature access.
     pub fn ai_usage_on(&self) -> bool {
-        self.settings.ai_usage_on(self.studio_pro() == Some(true))
+        self.settings.ai_usage_on(self.feature_access() == Some(true))
+    }
+
+    /// Local builds make all features available regardless of account tier.
+    /// Remote services still enforce their own account permissions.
+    pub fn feature_access(&self) -> Option<bool> {
+        Some(true)
     }
 
     /// The signed-in account has Studio Pro, as the server last said.

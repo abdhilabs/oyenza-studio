@@ -2018,7 +2018,7 @@ impl App {
     fn on_oyenza(&mut self, ev: OyenzaEvent) {
         let now = self.st.now;
         let link_before = self.st.oyenza.link.clone();
-        let pro_before = self.st.studio_pro() == Some(true);
+        let pro_before = self.st.feature_access() == Some(true);
         match ev {
             OyenzaEvent::Restored { account } => {
                 self.st.oyenza.link = OyenzaLink::Connected { account };
@@ -2138,7 +2138,7 @@ impl App {
         if self.st.oyenza.link != link_before {
             self.layout_surface();
         }
-        if (self.st.studio_pro() == Some(true)) != pro_before {
+        if (self.st.feature_access() == Some(true)) != pro_before {
             self.pro_changed();
         }
     }
@@ -2157,7 +2157,7 @@ impl App {
     /// (`Services::set_pro`). Its tab follows by itself (`downloader_on`), and
     /// its page on screen leaves for Add-ons.
     fn pro_changed(&mut self) {
-        let pro = self.st.studio_pro() == Some(true);
+        let pro = self.st.feature_access() == Some(true);
         if !pro {
             self.downloads_off();
         }
@@ -4609,7 +4609,7 @@ impl App {
     /// Take notes: the microphone and the PC's sound start recording.
     fn notes_start(&mut self) {
         // Studio Pro only: the page shows its Pro card instead of the button.
-        if self.notes_rec.is_some() || self.st.notes.live() || self.notes_take.is_some() || self.st.studio_pro() == Some(false) {
+        if self.notes_rec.is_some() || self.st.notes.live() || self.notes_take.is_some() || self.st.feature_access() == Some(false) {
             return;
         }
         // Whatever an earlier meeting left (the app closed on it) goes first.

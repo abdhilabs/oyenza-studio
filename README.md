@@ -398,6 +398,12 @@ The **+** at the end of the tabs lists features that stay off until you switch t
 
 **Screen recorder** (built in, nothing to download) adds a **Record** tab once [Oyenza Studio Recorder](https://studio.oyenza.com/) is installed: the island becomes the recorder's face, so the recorder shows no floating bar of its own. Pick **Screen** (the screen the island is on), **Window** or **Area** (the recorder's overlay asks for the window or the area), switch the **Camera**, **Mic** and **Sound** on or off, and press **Record**. While it records, the closed island shows the red dot and the time ahead of everything else; open it for **Pause** and **Stop**, which saves the video and opens the recorder's editor. The island stays out of the video. It switches itself on with the recorder (switch it off in Add-ons to get the recorder's own bar back) and is Windows-only for now.
 
+### Pear Desktop on macOS
+
+Open **Music → Pear** in Oyenza Studio. In Pear Desktop, enable the **API Server** plugin, set its hostname to `127.0.0.1`, and keep authentication enabled. Enter the same port in Oyenza (default `26538`), click **Connect**, and approve `oyenza-studio` in Pear's dialog. Pear stays a separate app; Oyenza shows its current song, artwork and playback controls. While the integration is enabled, Music stays dedicated to Pear, including its empty player when no song is selected. Disconnect to return to the system player.
+
+The connection reads the current song once on connection, then uses Pear's v1 WebSocket API for updates. It pauses when the session locks, the display sleeps or battery saver is active, and resumes afterward. If Pear exits, use **Reconnect** after reopening it. **Disconnect** stops the connection and forgets the local token; you can also revoke `oyenza-studio` in Pear's API Server settings. No requests run while the integration is off. The token uses the app's existing private secret storage and is bound to the selected port.
+
 ## Build
 
 Oyenza Studio is a Cargo workspace:

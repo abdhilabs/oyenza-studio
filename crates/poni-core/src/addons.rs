@@ -268,7 +268,7 @@ pub const DOWNLOADER_WINDOWS: Addon = Addon {
         AddonFile { name: "ffmpeg.exe", size: 2_298_880, sha256: "8a42638bc2c9bed20670a3e89ccb7117345a941e245d8151aa60066cac0b3993", url: None },
         AddonFile { name: "NOTICE.txt", size: 32_624, sha256: "01fb0f44904d1f4789a5bc048fc1b2c29d1a36c25d91469632af03d2402331a0", url: None },
     ],
-    pro: true,
+    pro: false,
 };
 
 /// The Downloader on a Mac: yt-dlp's own Mac build (one file for Apple
@@ -319,7 +319,7 @@ pub const AI_USAGE: Addon = Addon {
     mac_blurb: None,
     tag: "",
     files: &[],
-    pro: true,
+    pro: false,
 };
 
 /// IELTS: Oyen's IELTS Speaking coach, the IELTS page (`crate::ielts`):
@@ -336,7 +336,7 @@ pub const IELTS: Addon = Addon {
     mac_blurb: None,
     tag: "",
     files: &[],
-    pro: true,
+    pro: false,
 };
 
 /// Meeting notes: the Notes page (`crate::notes`). One click and Oyen listens
@@ -354,7 +354,7 @@ pub const MEETING_NOTES: Addon = Addon {
     mac_blurb: None,
     tag: "",
     files: &[],
-    pro: true,
+    pro: false,
 };
 
 /// Every add-on, in the order the Add-ons page lists them.
@@ -467,9 +467,9 @@ mod tests {
     }
 
     #[test]
-    fn pro_is_ai_usage_meeting_notes_ielts_and_the_downloader() {
+    fn all_add_ons_are_available_without_pro() {
         let pro: Vec<&str> = ALL.iter().filter(|a| a.pro).map(|a| a.id).collect();
-        assert_eq!(pro, vec!["ai", "notes", "ielts", "downloader"]);
+        assert!(pro.is_empty());
     }
 
     #[test]

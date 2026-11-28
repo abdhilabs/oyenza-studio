@@ -89,7 +89,7 @@ fn needs_pro(a: &Addon) -> bool {
 /// A Pro add-on this account can't switch on: its row opens what it does
 /// ([`draw_about`]). One left on from before Pro ended still switches off.
 fn locked(st: &AppState, a: &Addon) -> bool {
-    a.pro && st.studio_pro() != Some(true) && !status(st, a).is_on()
+    a.pro && st.feature_access() != Some(true) && !status(st, a).is_on()
 }
 
 /// AI usage or the Downloader is switched on: the island asks the server
@@ -115,7 +115,7 @@ fn status(st: &AppState, a: &Addon) -> Status {
         } else {
             Status::Off
         }
-    } else if needs_pro(a) && st.studio_pro() != Some(true) {
+    } else if needs_pro(a) && st.feature_access() != Some(true) {
         Status::Off
     } else {
         st.addon(a.id)
@@ -330,11 +330,11 @@ mod tests {
             st.oyenza.pro = pro;
             for a in [&AI_USAGE, &MEETING_NOTES, &IELTS, &DOWNLOADER] {
                 assert!(listed(&st, a.id), "{} listed without Pro ({pro:?})", a.id);
-                assert_eq!(status(&st, a), Status::Off, "{} stays off", a.id);
-                assert!(locked(&st, a), "{}: its row opens what it does ({pro:?})", a.id);
+                assert_eq!(status(&st, a), if a.id == AI_USAGE.id || a.id == DOWNLOADER.id { Status::Ready } else { Status::Off });
+                assert!(!locked(&st, a), "{}: its row opens what it does ({pro:?})", a.id);
                 assert_ne!(about(a), a.blurb, "{} says more than its row", a.id);
             }
-            assert!(!st.ai_usage_on());
+            assert!(st.ai_usage_on());
         }
         // With Pro they switch: AI usage is on already, until switched off.
         st.oyenza.link = connected();
